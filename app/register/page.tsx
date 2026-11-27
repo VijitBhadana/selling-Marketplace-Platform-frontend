@@ -28,14 +28,7 @@ import {
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { api, ApiError } from '@/lib/api';
-import {
-  DEFAULT_TAX_ID_RULE,
-  formatAadhaar,
-  isValidAadhaar,
-  isValidGstin,
-  panProblem,
-  type SellerTaxIdRule,
-} from '@/lib/seller-kyc';
+import { formatAadhaar, isValidAadhaar, isValidGstin } from '@/lib/seller-kyc';
 import { VEHICLE_TYPES, isValidLicense, isValidVehicleNumber } from '@/lib/delivery';
 import { fileToResizedDataUrl } from '@/lib/image-utils';
 import { SITE_NAME } from '@/lib/site';
@@ -141,37 +134,18 @@ function PhotoField({
 
 type KycReason = { icon: LucideIcon; title: string; text: string };
 
-// The GST / PAN line follows the admin's sign-up rule.
-const taxIdReason: Record<SellerTaxIdRule, Pick<KycReason, 'title' | 'text'>> = {
-  EITHER: {
-    title: 'GST or PAN — verifies your business',
-    text: 'Keeps the marketplace tax-compliant and builds buyer trust. No GST? Your PAN works instead.',
-  },
-  GST_REQUIRED: {
-    title: 'GST — verifies your business',
-    text: 'Keeps the marketplace tax-compliant and builds buyer trust. Adding your PAN is optional.',
-  },
-  PAN_REQUIRED: {
-    title: 'PAN — verifies your business',
-    text: 'Keeps the marketplace tax-compliant and builds buyer trust. Adding your GST is optional.',
-  },
-  BOTH_REQUIRED: {
-    title: 'GST and PAN — verify your business',
-    text: 'Keeps the marketplace tax-compliant and builds buyer trust.',
-  },
-  BOTH_OPTIONAL: {
-    title: 'GST or PAN — optional',
-    text: 'Adding either one keeps the marketplace tax-compliant and builds buyer trust.',
-  },
-};
-
-const sellerKycReasons = (rule: SellerTaxIdRule): KycReason[] => [
+// The seller form asks only for an optional GST number (PAN is hidden for now).
+const sellerKycReasons: KycReason[] = [
   {
     icon: Fingerprint,
     title: 'Aadhaar — proves you are a real person',
     text: 'Stops fake seller accounts. Your full Aadhaar number is never stored — only a locked code and its last 4 digits.',
   },
-  { icon: Receipt, ...taxIdReason[rule] },
+  {
+    icon: Receipt,
+    title: 'GST — optional',
+    text: 'Adding it keeps the marketplace tax-compliant and builds buyer trust.',
+  },
   {
     icon: Phone,
     title: 'Phone & email — reach you safely',
@@ -237,7 +211,7 @@ function KycNote({ reasons, closing }: { reasons: KycReason[]; closing: string }
   );
 }
 
-/** Small popup on picking "Seller": no GST / PAN yet is fine — Aadhaar is enough to start. */
+/** Small popup on picking "Seller": no GST yet is fine — Aadhaar is enough to start. */
 function SellerTaxIdNotice({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
@@ -269,15 +243,15 @@ function SellerTaxIdNotice({ onClose }: { onClose: () => void }) {
           <Receipt size={20} />
         </span>
         <h2 id="seller-taxid-title" className="mt-4 font-display text-lg font-bold text-ink">
-          Don&apos;t have GST or PAN?
+          No GST right now? No issues.
         </h2>
         <p className="mt-1.5 text-sm leading-relaxed text-ink-muted">
-          No problem — you can create your seller account with just your{' '}
+          You can create your seller account with just your{' '}
           <span className="font-semibold text-ink">Aadhaar card</span> and start selling right away.
         </p>
         <p className="mt-3 flex gap-2 rounded-lg bg-brand-soft/60 px-3 py-2 text-xs leading-relaxed text-ink-muted">
           <ShieldCheck size={14} className="mt-px shrink-0 text-brand" />
-          Later on, we will ask for your GST and PAN details for security and verification purposes.
+          We will ask you for your GST details later.
         </p>
         <button
           type="button"
@@ -304,15 +278,7 @@ function KycError({ value, length, valid, message }: { value: string; length: nu
 }
 
 // The role lives in RegisterPage so the brand panel can show the seller / delivery KYC note.
-function RegisterForm({
-  role,
-  setRole,
-  taxIdRule,
-}: {
-  role: Role;
-  setRole: (role: Role) => void;
-  taxIdRule: SellerTaxIdRule;
-}) {
+function RegisterForm({ role, setRole }: { role: Role; setRole: (role: Role) => void }) {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
@@ -320,8 +286,6 @@ function RegisterForm({
   const [showPassword, setShowPassword] = useState(false);
   const [aadhaar, setAadhaar] = useState('');
   const [gstin, setGstin] = useState('');
-  // Sellers without GST give their PAN instead.
-  const [pan, setPan] = useState('');
   // Delivery partners only.
   const [aadhaarImage, setAadhaarImage] = useState('');
   const [licenseNumber, setLicenseNumber] = useState('');
@@ -334,9 +298,6 @@ function RegisterForm({
   const router = useRouter();
   const searchParams = useSearchParams();
   const next = searchParams.get('next');
-  // Which of GST / PAN is mandatory right now. Under EITHER, filling one makes the other optional.
-  const gstRequired = taxIdRule === 'EITHER' ? !pan : taxIdRule === 'BOTH_REQUIRED' || taxIdRule === 'GST_REQUIRED';
-  const panRequired = taxIdRule === 'EITHER' ? !gstin : taxIdRule === 'BOTH_REQUIRED' || taxIdRule === 'PAN_REQUIRED';
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -375,33 +336,12 @@ function RegisterForm({
         return;
       }
     }
-    if (isSeller && taxIdRule === 'EITHER' && !gstin && !pan) {
-      setError("Please enter your GST number — or your PAN if you don't have GST.");
-      return;
-    }
-    if (isSeller && gstRequired && !gstin) {
-      setError('Please enter your GST number.');
-      return;
-    }
-    if (isSeller && panRequired && !pan) {
-      setError('Please enter your PAN number.');
-      return;
-    }
     if (isSeller && gstin && gstin.length !== 15) {
       setError(`GST number must be exactly 15 characters — you entered ${gstin.length}.`);
       return;
     }
     if (isSeller && gstin && !isValidGstin(gstin)) {
       setError('This GST number is not valid. Please check it against your GST certificate.');
-      return;
-    }
-    if (isSeller && pan && pan.length !== 10) {
-      setError(`PAN must be exactly 10 characters — you entered ${pan.length}.`);
-      return;
-    }
-    const badPan = isSeller && pan ? panProblem(pan, name, gstin) : null;
-    if (badPan) {
-      setError(badPan);
       return;
     }
     setLoading(true);
@@ -412,7 +352,7 @@ function RegisterForm({
         password,
         phone,
         role,
-        ...(isSeller ? { aadhaar, gstin: gstin || undefined, pan: pan || undefined } : {}),
+        ...(isSeller ? { aadhaar, gstin: gstin || undefined } : {}),
         ...(isDelivery
           ? {
               aadhaar,
@@ -438,8 +378,8 @@ function RegisterForm({
   const gstField = (
     <AuthField
       id="register-gstin"
-      label={gstRequired ? 'GST number *' : 'GST number'}
-      hint={taxIdRule === 'EITHER' ? 'No GST? Add your PAN below' : gstRequired ? 'Required for sellers' : 'Optional'}
+      label="GST number"
+      hint="Optional"
       icon={Receipt}
       after={
         <KycError
@@ -452,51 +392,12 @@ function RegisterForm({
     >
       <input
         id="register-gstin"
-        required={gstRequired}
         autoComplete="off"
         autoCapitalize="characters"
         spellCheck={false}
         maxLength={15}
         value={gstin}
         onChange={(e) => setGstin(e.target.value.toUpperCase().replace(/[^0-9A-Z]/g, '').slice(0, 15))}
-        className={`${authInputClass} pl-11 pr-4 uppercase`}
-      />
-    </AuthField>
-  );
-
-  const panField = (
-    <AuthField
-      id="register-pan"
-      label={panRequired ? 'PAN number *' : 'PAN number'}
-      hint={
-        taxIdRule === 'EITHER'
-          ? gstin
-            ? 'Optional with GST'
-            : 'Required if you have no GST'
-          : panRequired
-            ? 'Required for sellers'
-            : 'Optional'
-      }
-      icon={IdCard}
-      after={
-        pan.length === 10 &&
-        panProblem(pan, name, gstin) && (
-          <p className="mt-2 flex items-start gap-1.5 text-xs text-accent">
-            <AlertCircle size={13} strokeWidth={2.5} className="mt-px shrink-0" /> {panProblem(pan, name, gstin)}
-          </p>
-        )
-      }
-    >
-      <input
-        id="register-pan"
-        required={panRequired}
-        autoComplete="off"
-        autoCapitalize="characters"
-        spellCheck={false}
-        maxLength={10}
-        value={pan}
-        onChange={(e) => setPan(e.target.value.toUpperCase().replace(/[^0-9A-Z]/g, '').slice(0, 10))}
-        placeholder="ABCPE1234F"
         className={`${authInputClass} pl-11 pr-4 uppercase`}
       />
     </AuthField>
@@ -713,19 +614,8 @@ function RegisterForm({
           </>
         )}
 
-        {/* The required field comes first: with PAN required and GST optional, PAN goes on top. */}
-        {role === 'SELLER' &&
-          (taxIdRule === 'PAN_REQUIRED' ? (
-            <>
-              {panField}
-              {gstField}
-            </>
-          ) : (
-            <>
-              {gstField}
-              {panField}
-            </>
-          ))}
+        {/* Sellers see only an optional GST field; PAN is hidden for now. */}
+        {role === 'SELLER' && gstField}
 
         <AuthField
           id="register-password"
@@ -789,25 +679,17 @@ function RegisterForm({
 
 export default function RegisterPage() {
   const [role, setRole] = useState<Role>('BUYER');
-  const [taxIdRule, setTaxIdRule] = useState<SellerTaxIdRule>(DEFAULT_TAX_ID_RULE);
-  // The "no GST / PAN? no issue" popup — once per visit, and only while both are optional.
+  // The "no GST? no issue" popup — once per visit.
   const [showSellerNotice, setShowSellerNotice] = useState(false);
   const [sellerNoticeSeen, setSellerNoticeSeen] = useState(false);
 
   function pickRole(next: Role) {
     setRole(next);
-    if (next === 'SELLER' && taxIdRule === 'BOTH_OPTIONAL' && !sellerNoticeSeen) {
+    if (next === 'SELLER' && !sellerNoticeSeen) {
       setSellerNoticeSeen(true);
       setShowSellerNotice(true);
     }
   }
-
-  useEffect(() => {
-    api.settings
-      .sellerKyc()
-      .then((s) => setTaxIdRule(s.taxIdRule))
-      .catch(() => {}); // the backend still enforces the rule on submit
-  }, []);
 
   return (
     <AuthShell
@@ -816,7 +698,7 @@ export default function RegisterPage() {
       panelExtra={
         role === 'SELLER' ? (
           <KycNote
-            reasons={sellerKycReasons(taxIdRule)}
+            reasons={sellerKycReasons}
             closing={`Your details stay completely secure with ${SITE_NAME}. We collect them only for security purposes, and they are never shared or leaked outside.`}
           />
         ) : role === 'DELIVERY' ? (
@@ -830,7 +712,7 @@ export default function RegisterPage() {
       subtitle="Buy, sell, and book across every Cloude."
     >
       <Suspense fallback={<AuthFormFallback fields={5} />}>
-        <RegisterForm role={role} setRole={pickRole} taxIdRule={taxIdRule} />
+        <RegisterForm role={role} setRole={pickRole} />
       </Suspense>
       {showSellerNotice && <SellerTaxIdNotice onClose={() => setShowSellerNotice(false)} />}
     </AuthShell>
